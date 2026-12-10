@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Family Car Log</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1d2430;--mut:#6b7482;--line:#e2e5ea;--acc:#1f6feb;--ok:#1a7f4b;--warn:#b7791f;--bad:#c53030;--c1:#1f6feb;--c2:#7c3aed;--c3:#0f9d8a;--c4:#d97706;--c5:#6b7482}
+@media(prefers-color-scheme:dark){:root{--bg:#12151a;--card:#1b2028;--ink:#e6e9ee;--mut:#98a2b0;--line:#2b323d;--acc:#5b9cff;--ok:#4cc38a;--warn:#e5b04a;--bad:#f06a6a}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;position:sticky;top:0;z-index:5}
+h1{font-size:18px;margin:0 12px 0 0}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+nav button{background:none;border:0;padding:7px 12px;border-radius:8px;color:var(--mut);cursor:pointer;font:inherit}
+nav button.on{background:var(--acc);color:#fff}
+.spacer{flex:1}
+main{max-width:1050px;margin:0 auto;padding:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+h2{font-size:16px;margin:0 0 12px}h3{font-size:14px;margin:14px 0 8px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.stat{background:var(--bg);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font-size:20px}.stat span{color:var(--mut);font-size:12px}
+form.row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+input,select,button.btn{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+input{width:140px}input.w{width:200px}
+button.btn{cursor:pointer;background:var(--acc);color:#fff;border-color:var(--acc)}
+button.sec{background:var(--card);color:var(--ink);border-color:var(--line)}
+button.lnk{background:none;border:0;color:var(--acc);cursor:pointer;padding:2px 6px;font:inherit}
+button.lnk.del{color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child,.l{text-align:left}
+th{color:var(--mut);font-weight:600;font-size:12px}
+tfoot td{font-weight:700}
+.scroll{overflow-x:auto}
+.muted{color:var(--mut);font-size:13px}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;color:#fff}
+.b-ok{background:var(--ok)}.b-soon{background:var(--warn)}.b-over{background:var(--bad)}
+.alert{display:flex;gap:10px;align-items:center;padding:9px 12px;border-radius:9px;margin-bottom:8px;border:1px solid var(--line);border-left:5px solid var(--warn)}
+.alert.over{border-left-color:var(--bad)}
+.plate{font-weight:700;letter-spacing:.06em;background:#ffd84a;color:#111;border-radius:5px;padding:1px 7px;border:1px solid #c9a600;display:inline-block}
+.bar{display:flex;height:22px;border-radius:6px;overflow:hidden;margin:8px 0}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+svg text{fill:var(--mut);font-size:11px}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:#0006}
+.good{color:var(--ok)}.badc{color:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🚗 Family Car Log</h1>
+  <nav id="nav"></nav>
+  <div class="spacer"></div><span id="status" class="muted"></span>
+  <label style="flex-direction:row;align-items:center;gap:6px">Vehicle <select id="veh"></select></label>
+</header>
+<main id="main"></main>
+<dialog id="dlg"></dialog>
+
+<script>
+'use strict';
+const KEY='carlog.v1';
+const TABS=[['dash','Dashboard'],['fuel','Fuel'],['service','Service log'],['costs','Insurance & tax'],['year','Yearly summary'],['veh','Vehicles & settings']];
+const COL={Fuel:'var(--c1)',Servicing:'var(--c2)',Insurance:'var(--c3)','Road tax':'var(--c4)',Depreciation:'var(--c5)'};
+let S=load(), tab='dash', sel='', yearSel=new Date().getFullYear(), yearVeh='';
+
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.vehicles)return s}catch(e){}
+  return {vehicles:[],fuel:[],service:[],costs:[],settings:{cur:'$',days:30,km:1000}}}
+/* Storage: database file via server.ps1 (data/carlog.json); falls back to browser localStorage if the server isn't running. */
+let useDb=false,saving=Promise.resolve();
+function setStatus(ok,msg){const e=document.getElementById('status');if(e){e.textContent=msg;e.style.color=ok?'var(--ok)':'var(--warn)'}}
+function save(){
+  if(!useDb){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}return}
+  const body=JSON.stringify(S);
+  saving=saving.then(()=>fetch('/api/data',{method:'PUT',headers:{'Content-Type':'application/json'},body}))
+    .then(r=>{if(!r.ok)throw 0;setStatus(true,'● Saved to database')})
+    .catch(()=>setStatus(false,'⚠ Could not save — is the server running?'));
+}
+async function boot(){
+  try{
+    const r=await fetch('/api/data');if(!r.ok)throw 0;
+    const d=await r.json();useDb=true;
+    if(d&&d.vehicles)S=d;
+    else{const ls=load();if(ls.vehicles.length){S=ls;save()}} // first run: migrate old browser data into the database
+    setStatus(true,'● Saved to database');
+  }catch(e){setStatus(false,'⚠ Browser storage only (run start.bat for the database)')}
+  render();
+}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const today=()=>new Date().toISOString().slice(0,10);
+const D=s=>new Date(s+'T00:00:00');
+const money=n=>(n<0?'-':'')+S.settings.cur+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const num=(n,d=1)=>Number(n).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const normPlate=p=>p.trim().toUpperCase().replace(/\s+/g,' ');
+const plateTag=p=>`<span class="plate">${esc(p)}</span>`;
+const vehicle=p=>S.vehicles.find(v=>v.plate===p);
+const active=()=>S.vehicles.filter(v=>!v.archived);
+const addMonths=(s,m)=>{const d=D(s);d.setMonth(d.getMonth()+m);return d.toISOString().slice(0,10)};
+
+/* ---------- calculations ---------- */
+function fuelStats(plate){ // each record is treated as a full-tank fill-up
+  const rows=S.fuel.filter(f=>f.plate===plate).sort((a,b)=>a.odo-b.odo||a.date.localeCompare(b.date));
+  return rows.map((f,i)=>{
+    const prev=rows[i-1], dist=prev?f.odo-prev.odo:0, ok=prev&&dist>0&&f.litres>0;
+    return {...f,dist:ok?dist:null,l100:ok?f.litres/dist*100:null,kml:ok?dist/f.litres:null,cpk:ok?f.cost/dist:null,ppl:f.litres>0?f.cost/f.litres:null};
+  });
+}
+function curOdo(plate){
+  const o=[...S.fuel.filter(f=>f.plate===plate).map(f=>f.odo),...S.service.filter(s=>s.plate===plate&&s.done).map(s=>s.doneOdo).filter(x=>x!=null)];
+  return o.length?Math.max(...o):null;
+}
+function summarise(plate){
+  const r=fuelStats(plate).filter(x=>x.dist);
+  const dist=r.reduce((a,x)=>a+x.dist,0), lit=r.reduce((a,x)=>a+x.litres,0), cost=r.reduce((a,x)=>a+x.cost,0);
+  return {n:r.length,dist,lit,cost,l100:dist?lit/dist*100:null,kml:lit?dist/lit:null,cpk:dist?cost/dist:null};
+}
+function svcStatus(s,odo){
+  const dl=s.dueDate?Math.round((D(s.dueDate)-D(today()))/864e5):null;
+  const kl=(s.dueOdo!=null&&odo!=null)?s.dueOdo-odo:null;
+  let st='ok';
+  if((dl!==null&&dl<0)||(kl!==null&&kl<0))st='over';
+  else if((dl!==null&&dl<=S.settings.days)||(kl!==null&&kl<=S.settings.km))st='soon';
+  return {st,dl,kl};
+}
+function allAlerts(){
+  const out=[];
+  S.service.filter(s=>!s.done&&!vehicle(s.plate)?.archived).forEach(s=>{const x=svcStatus(s,curOdo(s.plate));if(x.st!=='ok')out.push({s,...x})});
+  return out.sort((a,b)=>(a.st==='over'?0:1)-(b.st==='over'?0:1));
+}
+/* Depreciation: 40% of cost price spread evenly over years 1-3, 60% spread evenly over years 4-10. */
+function depFrac(y){return y<=0?0:y<=3?0.4*y/3:y<=10?0.4+0.6*(y-3)/7:1}
+const yearsSince=(v,date)=>(date-D(v.purchased))/(365.25*864e5);
+function depBetween(v,from,to){ // from/to are Dates; clipped to purchase date
+  if(!v||!v.price||!v.purchased)return 0;
+  return v.price*(depFrac(yearsSince(v,to))-depFrac(yearsSince(v,from)));
+}
+function depForYear(v,y){
+  const start=new Date(y,0,1),end=new Date(Math.min(new Date(y+1,0,1),new Date(D(today()).getTime()+864e5)));
+  return end>start?depBetween(v,start,end):0;
+}
+const bookValue=v=>v.price*(1-depFrac(yearsSince(v,D(today()))));
+
+function yearData(plate,y){
+  const inY=d=>d&&d.slice(0,4)==String(y);
+  const fuel=S.fuel.filter(f=>f.plate===plate&&inY(f.date)).reduce((a,f)=>a+f.cost,0);
+  const svc=S.service.filter(s=>s.plate===plate&&s.done&&inY(s.doneDate)).reduce((a,s)=>a+(s.cost||0),0);
+  const ins=S.costs.filter(c=>c.plate===plate&&c.type==='Insurance'&&inY(c.date)).reduce((a,c)=>a+c.amount,0);
+  const tax=S.costs.filter(c=>c.plate===plate&&c.type==='Road tax'&&inY(c.date)).reduce((a,c)=>a+c.amount,0);
+  const dep=depForYear(vehicle(plate),y);
+  const all=S.fuel.filter(f=>f.plate===plate).sort((a,b)=>a.date.localeCompare(b.date)||a.odo-b.odo);
+  const inYr=all.filter(f=>inY(f.date)), before=all.filter(f=>f.date<y+'-01-01');
+  let km=0;
+  if(inYr.length){const start=before.length?before[before.length-1].odo:inYr[0].odo;km=Math.max(0,inYr[inYr.length-1].odo-start)}
+  return {Fuel:fuel,Servicing:svc,Insurance:ins,'Road tax':tax,Depreciation:dep,km,total:fuel+svc+ins+tax+dep,cash:fuel+svc+ins+tax};
+}
+
+/* ---------- chart ---------- */
+function chart(pts,label,lowerBetter,fmt){
+  if(pts.length<3)return '<p class="muted">Need at least 3 efficiency readings (4 fill-ups) for a trend.</p>';
+  const W=640,H=190,L=44,R=12,T=14,B=24, ys=pts.map(p=>p.y);
+  let mn=Math.min(...ys),mx=Math.max(...ys);const pad=(mx-mn||1)*.15;mn-=pad;mx+=pad;
+  const t0=D(pts[0].d).getTime(),t1=D(pts[pts.length-1].d).getTime()||t0+1;
+  const X=p=>L+(t1===t0?0.5:(D(p.d).getTime()-t0)/(t1-t0))*(W-L-R), Y=v=>T+(1-(v-mn)/(mx-mn))*(H-T-B);
+  const roll=pts.map((p,i)=>{const w=pts.slice(Math.max(0,i-2),i+1);return {d:p.d,y:w.reduce((a,q)=>a+q.y,0)/w.length}});
+  const line=a=>a.map((p,i)=>(i?'L':'M')+X(p).toFixed(1)+' '+Y(p.y).toFixed(1)).join('');
+  // linear regression over index for trend
+  const n=pts.length,mi=(n-1)/2,my=ys.reduce((a,b)=>a+b,0)/n;
+  let sxy=0,sxx=0;ys.forEach((y,i)=>{sxy+=(i-mi)*(y-my);sxx+=(i-mi)**2});
+  const pct=my?(sxy/sxx*(n-1))/my*100:0, better=lowerBetter?pct<0:pct>0;
+  const word=Math.abs(pct)<2?'<b>stable</b>':`<b class="${better?'good':'badc'}">${better?'improving':'worsening'} ${num(Math.abs(pct),1)}%</b>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${label} trend">
+   <line x1="${L}" x2="${W-R}" y1="${Y(mn+pad)}" y2="${Y(mn+pad)}" stroke="var(--line)"/><line x1="${L}" x2="${W-R}" y1="${Y(mx-pad)}" y2="${Y(mx-pad)}" stroke="var(--line)"/>
+   <text x="${L-6}" y="${Y(mx-pad)+4}" text-anchor="end">${fmt(mx-pad)}</text><text x="${L-6}" y="${Y(mn+pad)+4}" text-anchor="end">${fmt(mn+pad)}</text>
+   <text x="${L}" y="${H-6}">${pts[0].d}</text><text x="${W-R}" y="${H-6}" text-anchor="end">${pts[n-1].d}</text>
+   <path d="${line(pts)}" fill="none" stroke="var(--c1)" stroke-width="1.5" opacity=".55"/>
+   <path d="${line(roll)}" fill="none" stroke="var(--c4)" stroke-width="2.5" stroke-dasharray="6 3"/>
+   ${pts.map(p=>`<circle cx="${X(p).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="3.5" fill="var(--c1)"><title>${p.d}: ${fmt(p.y)}</title></circle>`).join('')}
+  </svg>
+  <div class="muted">Dots = each fill-up · dashed = 3-fill rolling average · trend over period: ${word}</div>`;
+}
+
+/* ---------- views ---------- */
+function renderNav(){
+  $nav.innerHTML=TABS.map(([k,t])=>`<button class="${k===tab?'on':''}" data-tab="${k}">${t}</button>`).join('');
+  $veh.innerHTML=active().length?active().map(v=>`<option value="${esc(v.plate)}" ${v.plate===sel?'selected':''}>${esc(v.plate)}${v.name?' – '+esc(v.name):''}</option>`).join(''):'<option>No vehicles</option>';
+  $veh.style.display=['fuel','service','costs'].includes(tab)?'':'none';
+  $veh.parentElement.style.display=$veh.style.display;
+}
+function needVehicle(){return `<div class="card"><h2>Add a vehicle first</h2><p>Each vehicle is identified by its plate number. <button class="btn" data-tab="veh">Add a vehicle</button></p></div>`}
+
+function vDash(){
+  if(!active().length)return needVehicle();
+  const al=allAlerts();
+  let h=`<div class="card"><h2>Service alerts</h2>`;
+  h+=al.length?al.map(a=>`<div class="alert ${a.st==='over'?'over':''}"><span class="badge ${a.st==='over'?'b-over':'b-soon'}">${a.st==='over'?'OVERDUE':'DUE SOON'}</span>${plateTag(a.s.plate)}<b>${esc(a.s.item)}</b><span class="muted">${dueText(a)}</span></div>`).join(''):'<p class="muted">Nothing due or approaching. 👍</p>';
+  h+=`</div><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">`;
+  active().forEach(v=>{
+    const m=summarise(v.plate),o=curOdo(v.plate),y=yearData(v.plate,new Date().getFullYear());
+    h+=`<div class="card" style="margin:0"><h2>${plateTag(v.plate)} ${esc(v.name||'')}</h2><div class="grid">
+     <div class="stat"><b>${o!=null?num(o,0)+' km':'—'}</b><span>Odometer</span></div>
+     <div class="stat"><b>${m.l100?num(m.l100,2):'—'}</b><span>L/100 km (${m.kml?num(m.kml,1)+' km/L':'—'})</span></div>
+     <div class="stat"><b>${m.cpk!=null?money(m.cpk):'—'}</b><span>Fuel cost / km</span></div>
+     <div class="stat"><b>${money(y.total)}</b><span>${new Date().getFullYear()} total cost incl. depreciation</span></div></div></div>`;
+  });
+  return h+'</div>';
+}
+function dueText(a){
+  const p=[];
+  if(a.dl!==null)p.push(a.dl<0?`${-a.dl} days overdue`:a.dl===0?'due today':`in ${a.dl} days`);
+  if(a.kl!==null)p.push(a.kl<0?`${num(-a.kl,0)} km overdue`:`in ${num(a.kl,0)} km`);
+  return p.join(' · ');
+}
+
+function vFuel(){
+  if(!active().length)return needVehicle();
+  const rows=fuelStats(sel), m=summarise(sel), eff=rows.filter(r=>r.l100!=null);
+  const last=rows[rows.length-1];
+  let h=`<div class="card"><h2>Record a fill-up — ${plateTag(sel)}</h2>
+  <form class="row" data-form="fuel">
+   <label>Date<input type="date" name="date" value="${today()}" required></label>
+   <label>Odometer (km)<input type="number" name="odo" min="0" step="1" required placeholder="${last?last.odo:''}"></label>
+   <label>Litres<input type="number" name="litres" min="0.01" step="0.01" required></label>
+   <label>Total cost<input type="number" name="cost" min="0" step="0.01" required></label>
+   <button class="btn">Add fill-up</button></form>
+   <p class="muted">Fill the tank each time: efficiency for a fill-up = litres ÷ distance since the previous fill-up. The first entry is the baseline.</p></div>
+  <div class="card"><h2>Efficiency</h2><div class="grid">
+   <div class="stat"><b>${m.l100?num(m.l100,2):'—'}</b><span>Average L/100 km</span></div>
+   <div class="stat"><b>${m.kml?num(m.kml,2):'—'}</b><span>Average km/L</span></div>
+   <div class="stat"><b>${m.cpk!=null?money(m.cpk):'—'}</b><span>Fuel cost per km</span></div>
+   <div class="stat"><b>${money(rows.reduce((a,r)=>a+r.cost,0))}</b><span>Total fuel spend</span></div>
+   <div class="stat"><b>${m.dist?num(m.dist,0)+' km':'—'}</b><span>Distance tracked</span></div></div>
+   <h3>Fuel consumption trend (L/100 km — lower is better)</h3>${chart(eff.map(r=>({d:r.date,y:r.l100})),'L/100km',true,v=>num(v,2))}
+   <h3>Cost per km trend</h3>${chart(eff.map(r=>({d:r.date,y:r.cpk})),'Cost per km',true,v=>S.settings.cur+num(v,3))}</div>
+  <div class="card"><h2>Fill-up history</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Odometer</th><th>Distance</th><th>Litres</th><th>Cost</th><th>Price/L</th><th>L/100 km</th><th>km/L</th><th>Cost/km</th><th></th></tr></thead><tbody>
+  ${rows.slice().reverse().map(r=>`<tr><td>${r.date}</td><td>${num(r.odo,0)}</td><td>${r.dist?num(r.dist,0):'—'}</td><td>${num(r.litres,2)}</td><td>${money(r.cost)}</td><td>${r.ppl?money(r.ppl):'—'}</td><td>${r.l100?num(r.l100,2):'—'}</td><td>${r.kml?num(r.kml,2):'—'}</td><td>${r.cpk!=null?money(r.cpk):'—'}</td><td><button class="lnk del" data-del="fuel" data-id="${r.id}">delete</button></td></tr>`).join('')||'<tr><td colspan="10" class="muted l">No fill-ups yet.</td></tr>'}
+  </tbody></table></div></div>`;
+  return h;
+}
+
+function vService(){
+  if(!active().length)return needVehicle();
+  const odo=curOdo(sel), items=S.service.filter(s=>s.plate===sel);
+  const pend=items.filter(s=>!s.done).map(s=>({s,...svcStatus(s,odo)})).sort((a,b)=>(a.s.dueDate||'9').localeCompare(b.s.dueDate||'9'));
+  const done=items.filter(s=>s.done).sort((a,b)=>b.doneDate.localeCompare(a.doneDate));
+  const badge={ok:['b-ok','OK'],soon:['b-soon','DUE SOON'],over:['b-over','OVERDUE']};
+  return `<div class="card"><h2>Add service item — ${plateTag(sel)}</h2>
+  <form class="row" data-form="service">
+   <label>Item<input class="w" name="item" required placeholder="e.g. Oil change"></label>
+   <label>Due date<input type="date" name="dueDate"></label>
+   <label>Due at odometer (km)<input type="number" name="dueOdo" min="0" step="1"></label>
+   <label>Repeat every (months)<input type="number" name="intMonths" min="0" step="1"></label>
+   <label>Repeat every (km)<input type="number" name="intKm" min="0" step="1"></label>
+   <button class="btn">Add</button></form>
+   <p class="muted">Set a due date, a due mileage, or both. Current odometer: <b>${odo!=null?num(odo,0)+' km':'unknown (add a fill-up)'}</b>. Warning shows ${S.settings.days} days / ${num(S.settings.km,0)} km ahead (change under Vehicles &amp; settings). With a repeat interval, the next service is scheduled automatically when you mark one done.</p></div>
+  <div class="card"><h2>Upcoming</h2><div class="scroll"><table><thead><tr><th>Item</th><th>Due date</th><th>Due km</th><th>Remaining</th><th>Status</th><th>Repeat</th><th></th></tr></thead><tbody>
+  ${pend.map(a=>`<tr><td>${esc(a.s.item)}</td><td>${a.s.dueDate||'—'}</td><td>${a.s.dueOdo!=null?num(a.s.dueOdo,0):'—'}</td><td>${dueText(a)||'—'}</td><td><span class="badge ${badge[a.st][0]}">${badge[a.st][1]}</span></td><td>${[a.s.intMonths?a.s.intMonths+' mo':'',a.s.intKm?num(a.s.intKm,0)+' km':''].filter(Boolean).join(' / ')||'—'}</td><td><button class="lnk" data-done="${a.s.id}">mark done</button><button class="lnk del" data-del="service" data-id="${a.s.id}">delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="muted l">Nothing scheduled.</td></tr>'}
+  </tbody></table></div></div>
+  <div class="card"><h2>History</h2><div class="scroll"><table><thead><tr><th>Item</th><th>Done on</th><th>Odometer</th><th>Cost</th><th></th></tr></thead><tbody>
+  ${done.map(s=>`<tr><td>${esc(s.item)}</td><td>${s.doneDate}</td><td>${s.doneOdo!=null?num(s.doneOdo,0):'—'}</td><td>${money(s.cost||0)}</td><td><button class="lnk del" data-del="service" data-id="${s.id}">delete</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted l">No completed services.</td></tr>'}
+  </tbody><tfoot><tr><td colspan="3">Total servicing</td><td>${money(done.reduce((a,s)=>a+(s.cost||0),0))}</td><td></td></tr></tfoot></table></div></div>`;
+}
+
+function vCosts(){
+  if(!active().length)return needVehicle();
+  const rows=S.costs.filter(c=>c.plate===sel).sort((a,b)=>b.date.localeCompare(a.date));
+  return `<div class="card"><h2>Insurance &amp; road tax — ${plateTag(sel)}</h2>
+  <form class="row" data-form="cost">
+   <label>Type<select name="type"><option>Insurance</option><option>Road tax</option></select></label>
+   <label>Date paid<input type="date" name="date" value="${today()}" required></label>
+   <label>Amount<input type="number" name="amount" min="0" step="0.01" required></label>
+   <label>Note<input class="w" name="note" placeholder="optional"></label>
+   <button class="btn">Add</button></form>
+   <p class="muted">Each payment is counted in the year of its payment date.</p></div>
+  <div class="card"><div class="scroll"><table><thead><tr><th>Date</th><th>Type</th><th>Note</th><th>Amount</th><th></th></tr></thead><tbody>
+  ${rows.map(c=>`<tr><td>${c.date}</td><td>${c.type}</td><td class="l">${esc(c.note)}</td><td>${money(c.amount)}</td><td><button class="lnk del" data-del="costs" data-id="${c.id}">delete</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted l">None recorded.</td></tr>'}
+  </tbody></table></div></div>`;
+}
+
+function vYear(){
+  if(!active().length)return needVehicle();
+  const ys=new Set([new Date().getFullYear()]);
+  [...S.fuel,...S.costs].forEach(x=>ys.add(+x.date.slice(0,4)));
+  S.service.forEach(s=>s.done&&ys.add(+s.doneDate.slice(0,4)));
+  S.vehicles.forEach(v=>{if(v.purchased)ys.add(+v.purchased.slice(0,4))});
+  const years=[...ys].sort((a,b)=>b-a);
+  const plates=yearVeh?[yearVeh]:S.vehicles.map(v=>v.plate);
+  const data=plates.map(p=>({p,d:yearData(p,yearSel)}));
+  const cats=['Fuel','Servicing','Insurance','Road tax','Depreciation'];
+  const tot={};cats.forEach(c=>tot[c]=data.reduce((a,x)=>a+x.d[c],0));
+  const grand=cats.reduce((a,c)=>a+tot[c],0), km=data.reduce((a,x)=>a+x.d.km,0);
+  const cur=yearSel===new Date().getFullYear();
+  return `<div class="card"><h2>Yearly cost summary</h2><form class="row" onsubmit="return false">
+   <label>Year<select id="ysel">${years.map(y=>`<option ${y===yearSel?'selected':''}>${y}</option>`).join('')}</select></label>
+   <label>Vehicle<select id="yveh"><option value="">All vehicles</option>${S.vehicles.map(v=>`<option value="${esc(v.plate)}" ${v.plate===yearVeh?'selected':''}>${esc(v.plate)}${v.archived?' (archived)':''}</option>`).join('')}</select></label></form>
+   <div class="grid" style="margin-top:14px"><div class="stat"><b>${money(grand)}</b><span>Total incl. depreciation</span></div>
+    <div class="stat"><b>${money(grand-tot.Depreciation)}</b><span>Cash running cost</span></div>
+    <div class="stat"><b>${km?num(km,0)+' km':'—'}</b><span>Distance (from fill-ups)</span></div>
+    <div class="stat"><b>${km?money(grand/km):'—'}</b><span>Total cost per km</span></div></div>
+   ${grand>0?`<div class="bar">${cats.filter(c=>tot[c]>0).map(c=>`<div style="width:${tot[c]/grand*100}%;background:${COL[c]}" title="${c}: ${money(tot[c])}"></div>`).join('')}</div>
+   <div class="legend">${cats.map(c=>`<span><i style="background:${COL[c]}"></i>${c} ${money(tot[c])} (${grand?num(tot[c]/grand*100,0):0}%)</span>`).join('')}</div>`:'<p class="muted">No costs for this selection.</p>'}</div>
+  <div class="card"><h2>Breakdown</h2><div class="scroll"><table><thead><tr><th>Vehicle</th>${cats.map(c=>`<th>${c}</th>`).join('')}<th>Total</th><th>km</th><th>Cost/km</th></tr></thead><tbody>
+  ${data.map(x=>`<tr><td>${plateTag(x.p)}</td>${cats.map(c=>`<td>${money(x.d[c])}</td>`).join('')}<td><b>${money(x.d.total)}</b></td><td>${x.d.km?num(x.d.km,0):'—'}</td><td>${x.d.km?money(x.d.total/x.d.km):'—'}</td></tr>`).join('')}
+  </tbody>${data.length>1?`<tfoot><tr><td>All</td>${cats.map(c=>`<td>${money(tot[c])}</td>`).join('')}<td>${money(grand)}</td><td>${km?num(km,0):'—'}</td><td>${km?money(grand/km):'—'}</td></tr></tfoot>`:''}</table></div>
+  <p class="muted">Depreciation: 40% of the cost price over the first 3 years, then 60% over the next 7 years (straight-line within each period, pro-rated by day from the purchase date; fully written off after 10 years).${cur?' The current year is counted up to today.':''} Vehicles without a cost price / purchase date show 0.</p></div>`;
+}
+
+function vVehicles(){
+  const s=S.settings;
+  let h=`<div class="card"><h2>Add a vehicle</h2><form class="row" data-form="vehicle">
+   <label>Plate number (vehicle ID)<input name="plate" required placeholder="ABC 1234"></label>
+   <label>Make / model<input class="w" name="name" placeholder="Toyota Corolla"></label>
+   <label>Cost price<input type="number" name="price" min="0" step="0.01" required></label>
+   <label>Purchase date<input type="date" name="purchased" value="${today()}" required></label>
+   <button class="btn">Add vehicle</button></form></div>`;
+  [...S.vehicles].sort((a,b)=>!!a.archived-!!b.archived).forEach(v=>{
+    const rows=[];const py=+v.purchased.slice(0,4);
+    for(let y=py;y<=py+10;y++)rows.push([y,depForYear(v,y)]);
+    h+=`<div class="card"><h2>${plateTag(v.plate)} ${esc(v.name||'')} ${v.archived?`<span class="badge b-soon">ARCHIVED</span> <button class="lnk" data-arch="${esc(v.plate)}">restore vehicle</button>`:`<button class="lnk del" data-arch="${esc(v.plate)}">archive vehicle</button>`}</h2>
+     <div class="grid"><div class="stat"><b>${money(v.price)}</b><span>Cost price</span></div><div class="stat"><b>${v.purchased}</b><span>Purchased</span></div>
+     <div class="stat"><b>${money(Math.max(0,bookValue(v)))}</b><span>Estimated value today</span></div>
+     <div class="stat"><b>${money(v.price*0.4/3)}/yr</b><span>Depreciation, years 1–3</span></div>
+     <div class="stat"><b>${money(v.price*0.6/7)}/yr</b><span>Depreciation, years 4–10</span></div></div>
+     <details><summary class="muted" style="cursor:pointer;margin-top:10px">Depreciation by calendar year</summary><div class="scroll"><table><thead><tr><th>Year</th><th>Depreciation</th></tr></thead><tbody>${rows.filter(r=>r[1]>0.005).map(r=>`<tr><td>${r[0]}</td><td>${money(r[1])}</td></tr>`).join('')}</tbody></table></div></details></div>`;
+  });
+  h+=`<div class="card"><h2>Settings</h2><form class="row" data-form="settings">
+   <label>Currency symbol<input name="cur" value="${esc(s.cur)}" style="width:80px"></label>
+   <label>Warn days before due<input type="number" name="days" min="0" value="${s.days}"></label>
+   <label>Warn km before due<input type="number" name="km" min="0" value="${s.km}"></label>
+   <button class="btn">Save</button></form>
+   <h3>Data</h3><p class="muted">Data is stored in the database file <code>data/carlog.json</code> in the app folder (when started with start.bat). Use export for extra backups.</p>
+   <button class="btn sec" data-act="export">Export JSON</button> <button class="btn sec" data-act="import">Import JSON</button> <button class="btn sec" data-act="demo">Load demo data</button>
+   <input type="file" id="file" accept=".json" style="display:none"></div>`;
+  return h;
+}
+
+/* ---------- wiring ---------- */
+const $nav=document.getElementById('nav'),$veh=document.getElementById('veh'),$main=document.getElementById('main'),$dlg=document.getElementById('dlg');
+const VIEWS={dash:vDash,fuel:vFuel,service:vService,costs:vCosts,year:vYear,veh:vVehicles};
+function render(){
+  if(!active().find(v=>v.plate===sel))sel=active()[0]?.plate||'';
+  renderNav();$main.innerHTML=VIEWS[tab]();
+}
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-tab],[data-del],[data-done],[data-act],[data-arch]');if(!t)return;
+  if(t.dataset.tab){tab=t.dataset.tab;render();return}
+  if(t.dataset.done){openDone(t.dataset.done);return}
+  if(t.dataset.act){act(t.dataset.act);return}
+  if(t.dataset.arch){ // vehicles are never deleted, only archived / restored
+    const v=vehicle(t.dataset.arch);
+    if(!v.archived&&!confirm(`Archive ${v.plate}? It is hidden from the app but all its data is kept, and you can restore it any time.`))return;
+    v.archived=!v.archived;
+    if(v.archived&&sel===v.plate)sel='';
+    save();render();return;
+  }
+  const k=t.dataset.del,id=t.dataset.id;
+  if(!confirm('Delete this record?'))return;S[k]=S[k].filter(x=>x.id!==id);
+  save();render();
+});
+document.addEventListener('change',e=>{
+  if(e.target.id==='veh'){sel=e.target.value;render()}
+  if(e.target.id==='ysel'){yearSel=+e.target.value;render()}
+  if(e.target.id==='yveh'){yearVeh=e.target.value;render()}
+  if(e.target.id==='file'){
+    const f=e.target.files[0];if(!f)return;const r=new FileReader();
+    r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.vehicles)throw 0;if(!confirm('Replace all current data with this file?'))return;S=d;S.settings=S.settings||{cur:'$',days:30,km:1000};save();render()}catch(_){alert('Not a valid backup file.')}};
+    r.readAsText(f);
+  }
+});
+document.addEventListener('submit',e=>{
+  const f=e.target,kind=f.dataset.form;if(!kind)return;e.preventDefault();
+  const v=Object.fromEntries(new FormData(f)),n=x=>x===''||x==null?null:Number(x);
+  if(kind==='vehicle'){
+    const plate=normPlate(v.plate);
+    if(vehicle(plate))return alert('A vehicle with that plate number already exists'+(vehicle(plate).archived?' (it is archived — restore it from the list below).':'.'));
+    S.vehicles.push({plate,name:v.name.trim(),price:Number(v.price),purchased:v.purchased});sel=plate;
+  }else if(kind==='fuel'){
+    S.fuel.push({id:uid(),plate:sel,date:v.date,odo:Number(v.odo),litres:Number(v.litres),cost:Number(v.cost)});
+  }else if(kind==='service'){
+    S.service.push({id:uid(),plate:sel,item:v.item.trim(),dueDate:v.dueDate||null,dueOdo:n(v.dueOdo),intMonths:n(v.intMonths),intKm:n(v.intKm),done:false});
+    if(!v.dueDate&&v.dueOdo==='')alert('Tip: this item has no due date or due mileage, so it will never trigger a warning.');
+  }else if(kind==='cost'){
+    S.costs.push({id:uid(),plate:sel,type:v.type,date:v.date,amount:Number(v.amount),note:v.note.trim()});
+  }else if(kind==='settings'){
+    S.settings={cur:v.cur,days:Number(v.days)||0,km:Number(v.km)||0};
+  }
+  save();render();
+});
+function openDone(id){
+  const s=S.service.find(x=>x.id===id),o=curOdo(s.plate);
+  $dlg.innerHTML=`<form method="dialog" id="dform"><h2>Mark done: ${esc(s.item)}</h2><div class="row" style="display:flex;flex-direction:column;gap:10px">
+   <label>Date done<input type="date" name="date" value="${today()}" required></label>
+   <label>Odometer (km)<input type="number" name="odo" value="${o??''}" min="0"></label>
+   <label>Cost<input type="number" name="cost" value="0" min="0" step="0.01"></label>
+   ${s.intMonths||s.intKm?`<p class="muted">The next service will be scheduled automatically (${[s.intMonths?s.intMonths+' months':'',s.intKm?num(s.intKm,0)+' km':''].filter(Boolean).join(' / ')} from now).</p>`:''}
+   <div><button class="btn" value="ok">Save</button> <button class="btn sec" value="cancel" formnovalidate>Cancel</button></div></div></form>`;
+  $dlg.showModal();
+  document.getElementById('dform').onsubmit=ev=>{
+    if(ev.submitter?.value!=='ok')return;
+    const d=Object.fromEntries(new FormData(ev.target));
+    s.done=true;s.doneDate=d.date;s.doneOdo=d.odo===''?null:Number(d.odo);s.cost=Number(d.cost)||0;
+    if(s.intMonths||s.intKm)S.service.push({id:uid(),plate:s.plate,item:s.item,dueDate:s.intMonths?addMonths(d.date,s.intMonths):null,dueOdo:(s.intKm&&s.doneOdo!=null)?s.doneOdo+s.intKm:null,intMonths:s.intMonths,intKm:s.intKm,done:false});
+    save();render();
+  };
+}
+function act(a){
+  if(a==='export'){
+    const b=new Blob([JSON.stringify(S,null,2)],{type:'application/json'}),l=document.createElement('a');
+    l.href=URL.createObjectURL(b);l.download=`carlog-${today()}.json`;l.click();
+  }else if(a==='import'){document.getElementById('file').click()}
+  else if(a==='demo'){
+    // additive only: existing data is never overwritten or removed
+    const d=demo(),have=new Set(S.vehicles.map(v=>v.plate));
+    if(d.vehicles.some(v=>have.has(v.plate)))return alert('Demo vehicles are already loaded.');
+    ['vehicles','fuel','service','costs'].forEach(k=>S[k].push(...d[k]));
+    save();sel=d.vehicles[0].plate;render();
+  }
+}
+function demo(){
+  const y=new Date().getFullYear(),d={vehicles:[{plate:'ABC 1234',name:'Toyota Corolla',price:30000,purchased:(y-2)+'-03-15'},{plate:'XYZ 987',name:'Honda Jazz',price:18000,purchased:(y-5)+'-06-01'}],fuel:[],service:[],costs:[],settings:{cur:'$',days:30,km:1000}};
+  let odo=12000,t=new Date(y-1,0,5);
+  for(let i=0;i<26;i++){const dist=520+Math.round(Math.random()*120),l=dist/100*(7.4+i*0.02+Math.random()*.6);odo+=dist;t=new Date(t.getTime()+14*864e5);
+    d.fuel.push({id:uid(),plate:'ABC 1234',date:t.toISOString().slice(0,10),odo,litres:+l.toFixed(2),cost:+(l*1.85).toFixed(2)})}
+  odo=60000;t=new Date(y-1,0,9);
+  for(let i=0;i<18;i++){const dist=380+Math.round(Math.random()*100),l=dist/100*(6.2+Math.random()*.5);odo+=dist;t=new Date(t.getTime()+20*864e5);
+    d.fuel.push({id:uid(),plate:'XYZ 987',date:t.toISOString().slice(0,10),odo,litres:+l.toFixed(2),cost:+(l*1.85).toFixed(2)})}
+  const co=Math.max(...d.fuel.filter(f=>f.plate==='ABC 1234').map(f=>f.odo));
+  d.service.push({id:uid(),plate:'ABC 1234',item:'Oil change',dueDate:addMonths(today(),1)<today()?null:new Date(Date.now()+12*864e5).toISOString().slice(0,10),dueOdo:co+600,intMonths:6,intKm:10000,done:false},
+    {id:uid(),plate:'XYZ 987',item:'Brake pads',dueDate:new Date(Date.now()-5*864e5).toISOString().slice(0,10),dueOdo:null,done:false},
+    {id:uid(),plate:'ABC 1234',item:'Tyre rotation',dueDate:new Date(Date.now()+200*864e5).toISOString().slice(0,10),dueOdo:null,done:false},
+    {id:uid(),plate:'ABC 1234',item:'Oil change',done:true,doneDate:(y-1)+'-06-10',doneOdo:17000,cost:95});
+  [['ABC 1234',y-1],['ABC 1234',y],['XYZ 987',y-1],['XYZ 987',y]].forEach(([p,yr])=>{
+    d.costs.push({id:uid(),plate:p,type:'Insurance',date:yr+'-02-01',amount:p==='ABC 1234'?820:540,note:''},{id:uid(),plate:p,type:'Road tax',date:yr+'-02-01',amount:p==='ABC 1234'?190:120,note:''})});
+  return d;
+}
+render();boot();
+</script>
+</body>
+</html>
